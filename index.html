@@ -1275,7 +1275,7 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
         <button class="ctl" id="padR" type="button" aria-label="Right">▶</button>
       </div>
       <div class="cluster act">
-        <button class="ctl blast" id="padBlast" type="button" aria-label="Drop a charge">CHG</button>
+        <button class="ctl blast" id="padBlast" type="button" aria-label="Drop a charge">BLAST</button>
         <button class="ctl fire" id="padFire" type="button" aria-label="Beam">BEAM</button>
       </div>
     </div>
@@ -1299,7 +1299,7 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
         <li><b>GOAL:</b> fly down the shaft and reach the trapped bot at the bottom. Twenty shafts, then they go round again, harder.</li>
         <li><b>▲ / W / Up</b> runs the rotor pack, <b>◀ ▶</b> fly. The pack burns your <b>lamp</b> — that bar is your clock. Empty lamp = a life.</li>
         <li><b>BEAM</b> (Space) fires sideways from the helmet: it kills critters and burns through stone. It cannot fire downward.</li>
-        <li><b>CHG</b> (Down / B) drops a blast charge — only while standing. 1.5 second fuse, and it will kill you too. Six per shaft.</li>
+        <li><b>BLAST</b> (Down / B) drops a blast charge — only while standing. 1.5 second fuse, and it will kill you too. Six per shaft.</li>
         <li>Glowing ember walls and slag are instant death. Lamps light the dark shafts — shoot one and you fly blind.</li>
         <li><b>SCORE:</b> critter 50 · stone tile 25 · rescue 1000, plus 10 per lamp unit left and 50 per unused charge. Extra life every 20,000.</li>
       </ul>
@@ -2947,6 +2947,40 @@ function mobBox(m){
   return { x:m.x, y:m.y, w:m.w, h:m.h };
 }
 
+/* ---- A FINGER THAT IS NEARLY RIGHT (FREE play by touch only, 2026-12-26) -----------------------------------
+   Measured on the shipped game: of 34 ways a newcomer tries the first move (get to the gap, drop a floor) 10 worked.
+   A finger ON the gap but above the Bot hovered it there for ever; a finger one tile short stopped it on the edge;
+   a flick did nothing. The page calls this in Free only; it writes the same in* flags a thumb does, so stepGame,
+   and every paid run, is exactly what it was.
+     f = where the finger is, in shaft pixels · c = this touch's memory { fr, drop }                              */
+function shut(s,tx,ty){ return solidAt(s,tx,ty) || !!LETHAL[cell(s,tx,ty)]; }      /* slag is never a way down */
+function gapNear(s, row, x, reach){          /* the opening in floor `row` at x, or within `reach` tiles of it */
+  const tx=Math.floor(x/TILE); let best=null;
+  for(let i=1;i<W-1;i++){ if(shut(s,i,row)) continue;
+    let j=i; while(j+1<W-1 && !shut(s,j+1,row)) j++;
+    const d = tx<i ? i-tx : tx>j ? tx-j : 0;
+    if(j-i<11 && d<=reach && (!best || d<best.d)) best={ a:i*TILE, b:(j+1)*TILE, d:d };
+    i=j; }
+  return best; }
+function floorUnder(s, y){                    /* the next floor below y: a row that is mostly rock */
+  for(let r=Math.floor(y/TILE); r<s.H; r++){ let n=0; for(let x=1;x<W-1;x++) if(shut(s,x,r)) n++; if(n>=6) return r; }
+  return s.H-1; }
+function touchSteer(s, f, c){
+  const hx=s.bx+BOT_W/2, hy=s.by+BOT_H/2;
+  if(!c.drop) c.fr=floorUnder(s, s.by+BOT_H+1);
+  let aim=f.x, slack=5, g=null;
+  if(c.fr<s.H-1 && !c.drop){ const top=c.fr*TILE;
+    g=gapNear(s, c.fr, f.x, f.y>top ? 2 : 0);
+    if(g) for(let x=Math.floor(Math.min(hx,g.a)/TILE), z=Math.floor(Math.max(hx,g.b-1)/TILE); x<=z; x++)
+      if(LETHAL[cell(s,x,c.fr)] || LETHAL[cell(s,x,c.fr-1)]){ if(s.bx<g.a || s.bx+BOT_W>g.b) g=null; break; }   /* slag on the way: the finger flies it, as before */
+    if(g && f.y>top-3.2*TILE && s.by+BOT_H<=top+2){                       /* pointing at the way down */
+      aim=Math.max(g.a+BOT_W/2+2, Math.min(g.b-BOT_W/2-2, f.x)); slack=1.5;
+      if(s.bx>=g.a && s.bx+BOT_W<=g.b) c.drop=true; } else g=null; }
+  if(c.drop && s.onGround){ aim=hx; }
+  s.inL = !(c.drop && s.onGround) && aim<hx-slack; s.inR = !(c.drop && s.onGround) && aim>hx+slack;
+  s.inUp = !c.drop && !g && f.y < hy-(s.onGround?TILE:3);
+}
+
 /* ---- headless export (VERIFY termination + verify-shafts solvability) ---- */
 const HEADLESS = (typeof document === 'undefined');
 if(HEADLESS){ module.exports = {
@@ -2954,7 +2988,7 @@ if(HEADLESS){ module.exports = {
   WALK, FLY_X, RISE, FALL_MAX, GRAV, DRAIN_BASE, DRAIN_ROTOR, DRAIN_LASER,
   CUT_SECS, CUT_DECAY, CHARGES, FUSE, BLAST, BEAM_LEN, BOT_W, BOT_H, COIL_SPAN, TENDRIL_SPAN,
   PTS_CRITTER, PTS_TILE, PTS_RESCUE, PTS_PER_FUEL, PTS_PER_CHARGE,
-  EXTRA_LIFE, MAX_LIVES, START_LIVES, OPERATION_END, loadShaft, cell, solidAt
+  EXTRA_LIFE, MAX_LIVES, START_LIVES, OPERATION_END, loadShaft, cell, solidAt, touchSteer, gapNear, floorUnder
 }; }
 
 /* ======================= DOM / RENDER / INPUT (browser) =================== */
@@ -2971,7 +3005,13 @@ if(!HEADLESS){
   /* EVERY run the page builds is dealt from today's seed (the daily-seed layer, fb-seed, is in <head>
        so FB_SEED exists before this line runs). A bare newRun() — the old restart() and the run built
        at load — carried on the previous run's stream: the free player never got today's challenge. */
-  function freshRun(){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} return newRun(); }
+  function freshRun(){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} resetAid(); return newRun(); }
+  function resetAid(){ moved=false; tc=null; why=''; }
+  /* FREE PLAY'S FIRST MINUTE (2026-12-26): the lamp waits for the first touch, the way down is shown on shaft 1, a nearly
+     right finger still flies (touchSteer), and the lost Bots talk. Every line of it asks isPaid() first: a paid run has none. */
+  const isPaid=()=>document.body.classList.contains('mode-paid');
+  const touchy=()=>window.matchMedia('(pointer: coarse)').matches;
+  let moved=false, tc=null, why='';
   let s=freshRun(), active=true, prevPhase='play';
 
   const hero=new Image(); let heroOk=false;
@@ -3183,9 +3223,14 @@ if(!HEADLESS){
     }
     if(s.rotor && !reduce){
       ctx.fillStyle='rgba(180,200,255,'+(0.35+0.25*Math.sin(s.timeMs/30))+')';
-      ctx.fillRect(x-4, y-4, BOT_W+8, 2);
-      ctx.fillStyle='rgba(140,170,255,.25)'; ctx.fillRect(x-2, y-6, BOT_W+4, 2);
+      ctx.fillRect(x-4, y-(isPaid()?4:10), BOT_W+8, 2);
+      ctx.fillStyle='rgba(140,170,255,.25)'; ctx.fillRect(x-2, y-(isPaid()?6:12), BOT_W+4, 2);
     }
+    if(heroOk && !isPaid()){                                        /* Free: a Bot you can see on a phone; what can be hit is unchanged */
+      ctx.drawImage(hero, x+BOT_W/2-10, y+BOT_H-20, 20, 20);
+      const ex=s.face>0?x+BOT_W+1:x-3; ctx.fillStyle='#ffe9a8'; ctx.fillRect(ex,y-1,2,2);
+      if(!s.dark){ ctx.fillStyle='rgba(255,230,150,.12)'; ctx.beginPath(); ctx.moveTo(ex,y); ctx.lineTo(ex+s.face*28,y-9); ctx.lineTo(ex+s.face*28,y+11); ctx.closePath(); ctx.fill(); }
+      return; }
     ctx.fillStyle='#2a2028'; ctx.fillRect(x+1,y-3,BOT_W-2,3);
     ctx.fillStyle='#f2a03d'; ctx.fillRect(x+2,y-2,BOT_W-4,2);
     if(heroOk) ctx.drawImage(hero, x-1, y, BOT_W+2, BOT_H);
@@ -3274,13 +3319,51 @@ if(!HEADLESS){
       ctx.fillText('LAMP  '+s.tally.fuel+' x10 = '+s.tally.fuelPts, RUN.w/2, RUN.h/2+6);
       ctx.fillText('CHARGES  '+s.tally.charges+' x50 = '+s.tally.chargePts, RUN.w/2, RUN.h/2+20);
       ctx.fillStyle='#3a6ff7'; ctx.fillText('NEXT: SHAFT '+(s.shaft+1), RUN.w/2, RUN.h/2+36);
+      if(!isPaid()) bubble(THANKS[(s.shaft-1)%THANKS.length],RUN.w/2,RUN.h/2+54,-1);
       ctx.textAlign='left';
     }
-    if(s.phase==='play' && !s.beat && s.timeMs>0 && s.fuel>s.fuelMax-6){
+    if(s.phase==='play' && !s.beat && s.timeMs>0 && s.fuel>s.fuelMax-6 && isPaid()){
       ctx.textAlign='center'; ctx.fillStyle='rgba(253,243,231,.8)'; ctx.font='11px "Jersey 15", monospace';
       ctx.fillText(s.shaftName, RUN.w/2, HUD_H+16); ctx.textAlign='left';
     }
   }
+
+  /* THE LOST BOTS TALK, and it was Glitch who sent them down (Free only) */
+  const CALLS=['Hello? I pressed the wrong button.','Is that a rescue, or a pizza?','I counted 412 rocks. Your turn.','Glitch said this was the lift.',
+               'It is very dark. I like your lamp.','Mind the crawly one. It bites.','I have named all the rocks.','Bring snacks! And a ladder.'];
+  const THANKS=['You came! I owe you a biscuit.','I knew it. I told the rocks.','Best. Lift. Ever.','Glitch is in SO much trouble.',
+                'My hero! Have a rock.','Up we go! Is it lunch yet?','Phew. The rocks were winning.','Again! No, wait. Not again.'];
+  const GLITCH={ lamp:['The lamp ran out!','Ha! Who turned off the sun?'], foe:['A critter got you. BEAM it!','My crawly friend says hi!'],
+                 hot:['Too hot to touch!','Ooh, toasty Bot!'], boom:['Too close to the bang!','Boom! Do that again!'] };
+  function bubble(txt,x,y,tail){ ctx.font='10px "Jersey 15", monospace'; const w=Math.ceil(ctx.measureText(txt).width)+10, bx=Math.max(3,Math.min(RUN.w-w-3,x-w/2));
+    ctx.fillStyle='#1a1319'; ctx.fillRect(bx-1,y-1,w+2,17); ctx.fillStyle='#fdf3e7'; ctx.fillRect(bx,y,w,15);
+    if(tail){ ctx.beginPath(); ctx.moveTo(x-4,y+(tail>0?15:0)); ctx.lineTo(x+4,y+(tail>0?15:0)); ctx.lineTo(x,y+(tail>0?21:-6)); ctx.fill(); }
+    ctx.fillStyle='#1a1319'; ctx.textAlign='left'; ctx.fillText(txt,bx+5,y+11); }
+  /* THE WAY DOWN IS SHOWN on shaft 1, floor by floor, until its Bot is found */
+  function drawGuide(){
+    if(s.shaft!==1 || s.beat || !active) return;
+    const hx=s.bx+BOT_W/2, hy=s.by+BOT_H/2, k=reduce?0:(performance.now()/60)%10;
+    const foe=s.mobs.some(m=>m.alive && Math.abs(m.y+m.h/2-hy)<TILE*0.8 && Math.abs(m.x+m.w/2-hx)<6*TILE);
+    const row=floorUnder(s,s.by+BOT_H+1), g=row<s.H-1?gapNear(s,row,hx,W):null;
+    const tx=g?(g.a+g.b)/2:s.miner.x, sy=y=>y-s.camY+HUD_H, dir=tx<hx?-1:1, over=g && Math.abs(tx-hx)<TILE;
+    ctx.fillStyle='#ffe066';
+    const tri=(x,y,dx,dy)=>{ ctx.beginPath(); ctx.moveTo(x+dx*5,y+dy*5); ctx.lineTo(x-dx*4+dy*5,y-dy*4+dx*5); ctx.lineTo(x-dx*4-dy*5,y-dy*4-dx*5); ctx.fill(); };
+    if(!over) for(let i=0;i<3;i++){ const x=hx+dir*(16+i*12+k); if((tx-x)*dir>6){ ctx.globalAlpha=1-i*0.25; tri(x,sy(hy),dir,0); } }
+    if(g) for(let i=0;i<2;i++){ ctx.globalAlpha=1-i*0.3; tri(tx,sy(row*TILE)-8+i*12+k,0,1); }
+    ctx.globalAlpha=1;
+    const up=sy(s.by)-32;
+    if(foe) bubble(touchy()?'Tap BEAM!':'SPACE = beam!',hx,up,1);
+    else if(!moved) bubble(touchy()?'Drag me this way':dir>0?'Press the right arrow':'Press the left arrow',hx,up<HUD_H+2?sy(s.by)+20:up,up<HUD_H+2?-1:1); }
+  function drawVoices(){
+    if(isPaid()) return;
+    if(s.beat==='die' && why){ const g=GLITCH[why], y=RUN.h/2-34;
+      ctx.fillStyle='rgba(20,12,22,.86)'; ctx.fillRect(0,y,RUN.w,56); FBFoes.draw(ctx,'glitch',24,y+28,32,{ c:'purple', f:Math.floor(s.dieT*8)%2 });
+      ctx.textAlign='left'; ctx.fillStyle='#ffe066'; ctx.font='14px "Jersey 15", monospace'; ctx.fillText(g[0],48,y+23);
+      ctx.fillStyle='#fdf3e7'; ctx.font='11px "Jersey 15", monospace'; ctx.fillText('Glitch: '+g[1],48,y+41); return; }
+    if(s.beat) return;
+    const my=s.miner.ty*TILE-s.camY+HUD_H, line=CALLS[(s.shaft-1)%CALLS.length];
+    if(my>RUN.h-4){ if(s.fuel>s.fuelMax-9) bubble(line,RUN.w/2,RUN.h-26,1); }
+    else if(my>HUD_H+24) bubble(line,s.miner.x,my-30,1); }
 
   function draw(){
     const p=pal();
@@ -3310,7 +3393,7 @@ if(!HEADLESS){
     drawBombs(); drawBeam(); drawHero();
     ctx.restore();
     drawDark();
-    drawHUD(); drawBanner();
+    drawHUD(); drawBanner(); if(!isPaid()){ drawGuide(); drawVoices(); }
     ctx.restore();
   }
 
@@ -3322,7 +3405,32 @@ if(!HEADLESS){
      ==================================================================== */
   const key={l:false,r:false,u:false,fire:false,blast:false};
   function apply(){ if(!active || s.phase==='dead'){ s.inL=s.inR=s.inUp=s.inFire=s.inBlast=false; return; }
-    s.inL=key.l; s.inR=key.r; s.inUp=key.u; s.inFire=key.fire; s.inBlast=key.blast; }
+    s.inL=key.l; s.inR=key.r; s.inUp=key.u; s.inFire=key.fire; s.inBlast=key.blast;
+    if(tc && !isPaid()) followTouch();
+    if(key.fire && !fireWas && !isPaid() && touchy()) faceFoe();
+    fireWas=key.fire; }
+  let fireWas=false;
+  /* BEAM pressed while standing still: the helmet turns to the critter in your own lane, never to the empty wall */
+  function faceFoe(){ if(s.inL||s.inR||s.beat) return; let d=99, f=0;
+    for(const m of s.mobs){ if(!m.alive||m.type==='tendril'||Math.abs(m.y+m.h/2-s.by-BOT_H/2)>TILE*0.8) continue;
+      const k=m.x+m.w/2-s.bx-BOT_W/2; if(Math.abs(k)<Math.min(d,7*TILE)){ d=Math.abs(k); f=k<0?-1:1; } }
+    if(f) s.face=f; }
+  /* held: fly to the finger. A flick keeps flying that way, a tap flies to the spot; both stop at a drop, a wall or a critter */
+  function followTouch(){
+    if(s.beat){ if(!tc.held) tc=null; else tc.c={}; return; }
+    if(key.l||key.r||key.u){ tc=null; return; }
+    let f;
+    if(tc.held) f={ x:tc.x, y:tc.y+s.camY-HUD_H };
+    else { tc.n++; if(s.by>tc.row*TILE+4){ tc=null; return; }      /* through the floor: done */
+      const hx=s.bx+BOT_W/2, hy=s.by+BOT_H/2;
+      if(tc.kind==='u'){ if(tc.n>26){ tc=null; return; } f={ x:hx, y:hy-40 }; }
+      else if(tc.kind==='tap'){ f={ x:tc.x, y:tc.y }; if(tc.n>240 || (Math.abs(f.x-hx)<6 && Math.abs(f.y-hy)<10)){ tc=null; return; } }
+      else { const d=tc.kind==='l'?-1:1; f={ x:hx+d*40, y:hy };
+        tc.still=Math.abs(s.bx-tc.px)<0.2?tc.still+1:0; tc.px=s.bx;
+        const foe=s.mobs.some(m=>m.alive && Math.abs(m.y+m.h/2-hy)<TILE && (m.x+m.w/2-hx)*d>0 && (m.x+m.w/2-hx)*d<3*TILE);
+        if(tc.still>10 || foe){ tc=null; s.inL=s.inR=s.inUp=false; return; }
+        s.inL=d<0; s.inR=d>0; s.inUp=false; return; } }
+    touchSteer(s,f,tc.c); }
   function bind(id,k){ const el=document.getElementById(id); if(!el)return;
     const on=e=>{e.preventDefault(); el.classList.add('on'); key[k]=true;},
           off=e=>{e.preventDefault(); el.classList.remove('on'); key[k]=false;};
@@ -3344,10 +3452,22 @@ if(!HEADLESS){
     if(e.key==='ArrowDown'||e.key==='Down'||e.key==='s'||e.key==='S'||e.key==='b'||e.key==='B'){ key.blast=false; return; }
     const k=KEYS[e.key]; if(k) key[k]=false; });
   // canvas drag: left/right half steers, top half lifts — a one-finger fallback
-  let ptr=null;
-  cv.addEventListener('pointerdown',e=>{ ptr=e.pointerId; cv.setPointerCapture(ptr); dragTo(e); });
-  cv.addEventListener('pointermove',e=>{ if(ptr===e.pointerId) dragTo(e); });
-  function endPtr(){ ptr=null; key.l=key.r=key.u=false; }
+  let ptr=null, down=null;
+  const at=e=>{ const r=cv.getBoundingClientRect(); return { x:(e.clientX-r.left)/r.width*RUN.w, y:(e.clientY-r.top)/r.height*RUN.h }; };
+  const easy=e=>!isPaid() && e.pointerType!=='mouse';
+  cv.addEventListener('pointerdown',e=>{ ptr=e.pointerId; cv.setPointerCapture(ptr);
+    if(easy(e)){ const p=at(e); moved=true; down={ x:p.x, y:p.y, t:performance.now() }; tc={ held:true, x:p.x, y:p.y, c:{} }; return; }
+    dragTo(e); });
+  cv.addEventListener('pointermove',e=>{ if(ptr!==e.pointerId) return;
+    if(easy(e)){ if(!tc||!tc.held) return; const p=at(e); if(Math.hypot(p.x-tc.x,p.y-tc.y)>8){ tc.x=p.x; tc.y=p.y; if(!tc.c.drop||s.onGround) tc.c={}; } return; }
+    dragTo(e); });
+  function endPtr(e){ ptr=null; key.l=key.r=key.u=false;
+    if(!tc||!tc.held) return; const d=down, p=at(e); tc=null; down=null;
+    if(!d || e.type!=='pointerup') return;
+    const dx=p.x-d.x, dy=p.y-d.y; if(performance.now()-d.t>(Math.hypot(dx,dy)>30?450:300)) return;
+    const go=(kind,o)=>{ tc=Object.assign({ held:false, kind:kind, n:0, still:0, px:-99, row:floorUnder(s,s.by+BOT_H+1), c:{} },o||{}); };
+    if(Math.abs(dx)>10 && Math.abs(dx)>=Math.abs(dy)) go(dx<0?'l':'r'); else if(dy<-10) go('u');
+    else if(Math.abs(dx)<=10 && Math.abs(dy)<=10) go('tap',{ x:p.x, y:p.y+s.camY-HUD_H }); }
   cv.addEventListener('pointerup',endPtr); cv.addEventListener('pointercancel',endPtr);
   function dragTo(e){ const r=cv.getBoundingClientRect();
     const gx=(e.clientX-r.left)/r.width*RUN.w, gy=(e.clientY-r.top)/r.height*RUN.h;
@@ -3368,10 +3488,12 @@ if(!HEADLESS){
   /* ---- loop ---- */
   let last=performance.now(), acc=0; const TICK=1000/60;
   function frame(now){ let dt=now-last; last=now; if(dt>200)dt=200;
-    if(active && s.phase!=='dead' && !rulesO.classList.contains('show')){
+    if(key.l||key.r||key.u||key.fire||key.blast||isPaid()) moved=true;      /* Free: the lamp waits for your first move */
+    if(active && moved && s.phase!=='dead' && !rulesO.classList.contains('show')){
       acc+=dt; let guard=0;
       while(acc>=TICK && s.phase!=='dead' && guard<6){ acc-=TICK; apply();
         const ev=stepGame(s,TICK);
+        if(ev.die) why=s.fuel<=0?'lamp':ev.boom?'boom':hitsLethal(s,s.bx+1,s.by+1,BOT_W-2,BOT_H-2)?'hot':'foe';
         if(!muted){
           if(ev.kill) tone(240,0.07,'square',0.04);
           if(ev.cut) tone(520,0.06,'triangle',0.035);
