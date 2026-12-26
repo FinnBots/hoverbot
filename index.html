@@ -3357,7 +3357,7 @@ if(!HEADLESS){
   function drawVoices(){
     if(isPaid()) return;
     if(s.beat==='die' && why){ const g=GLITCH[why], y=RUN.h/2-34;
-      ctx.fillStyle='rgba(20,12,22,.86)'; ctx.fillRect(0,y,RUN.w,56); FBFoes.draw(ctx,'glitch',24,y+28,32,{ c:'purple', f:Math.floor(s.dieT*8)%2 });
+      ctx.fillStyle='rgba(20,12,22,.86)'; ctx.fillRect(0,y,RUN.w,56); FBFoes.draw(ctx,'glitch',24,y+28,32,{ c:'red', f:Math.floor(s.dieT*8)%2 });
       ctx.textAlign='left'; ctx.fillStyle='#ffe066'; ctx.font='14px "Jersey 15", monospace'; ctx.fillText(g[0],48,y+23);
       ctx.fillStyle='#fdf3e7'; ctx.font='11px "Jersey 15", monospace'; ctx.fillText('Glitch: '+g[1],48,y+41); return; }
     if(s.beat) return;
